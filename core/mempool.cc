@@ -1009,6 +1009,18 @@ static void* malloc_large(size_t size, size_t alignment, bool block = true, bool
     size += offset;
     size = align_up(size, page_size);
 
+#if CONF_fork
+    // A kernel thread's block must look the same from every address space,
+    // as the rest of the kernel heap does.  map_anon() would place it in the
+    // application range, which fork() clones copy-on-write, so a fork child
+    // and the kernel's own threads would each see a different copy (ZFS's
+    // ARC hash table is one).  Take it from the linear map instead.
+    auto t = sched::thread::current();
+    if (!t || !t->is_app()) {
+        contiguous = true;
+    }
+#endif
+
     // Use mmap if requested memory greater than "huge page" size
     // and does not need to be contiguous
     if (size >= mmu::huge_page_size && !contiguous) {
