@@ -299,6 +299,7 @@ tests += misc-idle-spin.so
 internal-api-tests += misc-idle-spin.so
 internal-api-tests += tst-fork-lock-noalloc.so
 internal-api-tests += tst-reaper-unblocked.so
+tests += tst-uid.so
 
 ifeq ($(arch),x64)
 tests += tst-x64-unhandled-vector.so
