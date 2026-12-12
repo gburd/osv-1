@@ -297,6 +297,7 @@ tests += tst-namespace-reuse.so
 tests += lib-namespace-reuse.so
 internal-api-tests += tst-namespace-reuse.so
 tests += misc-idle-spin.so
+tests += misc-fd-lookup.so
 internal-api-tests += misc-idle-spin.so
 tests += tst-uid.so
 internal-api-tests += tst-fork-lock-noalloc.so

@@ -44,8 +44,19 @@ fork() to those who require it.
   as on Linux. The thread returns to the main address space and the child's
   address space is freed. The parent is a separate thread and is unaffected.
   The exec'd program keeps the child's view of the file descriptors: closing
-  one it inherited, or one it never had, leaves the parent's open, and the
-  descriptors it opens are closed when the parent reaps it.
+  one it inherited leaves the parent's open, and the descriptors it opens are
+  closed when the parent reaps it.  `execve()` closes the descriptors marked
+  close-on-exec (`O_CLOEXEC`, `FD_CLOEXEC`, `dup3()`, `F_DUPFD_CLOEXEC`,
+  `pipe2()`), and the flag belongs to the descriptor number, as on Linux.
+
+- **A descriptor table per process.** OSv has one descriptor table, and a
+  child sees the parent's descriptors through it.  A child's `dup2()` or
+  `dup3()` onto a number, and its `close()` of a number it inherited, change
+  that number in the child (and the processes it forks later) only, so a child
+  can redirect 0, 1 and 2 before an `execve()` without touching the parent's.
+  A child gets its own 0, 1 and 2 at `fork()`, so a later redirect in the
+  parent does not reach it.  A number a child closed is free in the child: its
+  next `open()` can take it.
   It also keeps the child's pid, has interval timers of its own, and gets its
   own signal dispositions, reset as POSIX `execve()` resets them: a caught
   signal goes back to `SIG_DFL`, an ignored one stays ignored.  `kill()` of
@@ -166,13 +177,12 @@ fork() to those who require it.
 
 ## Guidance
 
-For spawning helper programs, OSv has neither `posix_spawn()` nor a working
-`system()`: `system()` and `popen()` are stubs that warn and fail. A program
-that needs to run a helper can start it from C++ with `osv::run()` or
-`osv::application::run()` (`<osv/run.hh>`, `<osv/app.hh>`), which run it in
-the same address space and skip the stack copy entirely, or, when built with
-`conf_fork=1`, with `fork()`+`execve()`. A `popen()`/`system()` built on
-`fork()` would not behave as on Linux either: OSv's standard streams are
-shared, so a child's `dup2()` onto fd 1 would also change the parent's fd 1.
+OSv does not support `system()`, `popen()` or `posix_spawn()`: `system()`
+and `popen()` are stubs that warn and fail, and there is no shell to run a
+command line.  A program that needs to run a helper can start it from C++
+with `osv::run()` or `osv::application::run()` (`<osv/run.hh>`,
+`<osv/app.hh>`), which run it in the same address space and skip the stack
+copy entirely, or, when built with `conf_fork=1`, with `fork()`, `dup2()` of
+the pipes it wants onto 0, 1 and 2, and `execve()`.
 Use `fork()` for compatibility with existing Linux programs that expect it,
 within the limitations above.
