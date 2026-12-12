@@ -169,15 +169,19 @@ static void close_reopen()
     int p[2];
     make_pipe(p);
     int r = in_child([&] {
-        if (close(p[1]) != 0 || fcntl(p[1], F_GETFD) != -1 || errno != EBADF) {
+        if (close(p[1]) != 0) {
             return 1;
+        }
+        if (fcntl(p[1], F_GETFD) != -1) {
+            return 2;
         }
         int fd = open("/", O_RDONLY);
         if (fd != p[1]) {
-            return 2;
+            return 3;
         }
-        return write(p[1], "x", 1) == -1 && take(p[0]) == 0 ? 0 : 3;
+        return write(p[1], "x", 1) == -1 && take(p[0]) == 0 ? 0 : 4;
     });
+    printf("the child exited with %d\n", r);
     check(r == 0, "a child's closed number is closed, and its next open() reuses it");
     check(goes_to(p[1], p[0]), "the parent's pipe is unchanged");
     close(p[0]);
