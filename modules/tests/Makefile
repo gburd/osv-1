@@ -375,6 +375,7 @@ tests += tst-fork-atfork.so
 tests += tst-execve.so
 tests += payload-exit7.so
 tests += tst-fork-exec-closefds.so
+tests += tst-fork-fd-overlay.so
 tests += tst-fork-cow.so
 tests += tst-shmin.so
 tests += tst-fork-deep.so
