@@ -11,7 +11,7 @@
 // redirected (Erlang's port spawns, a shell): fork, dup2() pipes onto 0, 1
 // and 2, then execve().
 //
-//   tst-fork-fd-overlay              the checks below
+//   tst-fork-fd-overlay [case]       the checks below, or one case of them
 //   tst-fork-fd-overlay echo <fd>    the exec'd program: writes 'o' to 1 and
 //                                    'e' to 2, copies one byte from 0 to 1,
 //                                    and writes 's' to <fd>
@@ -296,12 +296,27 @@ int main(int argc, char **argv)
     int st = 0;
     waitpid(probe, &st, 0);
 
-    dup2_stdout();
-    dup2_exec(argv[0]);
-    nested();
-    close_reopen();
-    parent_redirect();
-    cloexec(argv[0]);
+    // With a case name, only that case runs.
+    const char *only = argc > 1 ? argv[1] : nullptr;
+    auto run = [&](const char *name) { return !only || strcmp(only, name) == 0; };
+    if (run("dup2")) {
+        dup2_stdout();
+    }
+    if (run("exec")) {
+        dup2_exec(argv[0]);
+    }
+    if (run("nested")) {
+        nested();
+    }
+    if (run("reopen")) {
+        close_reopen();
+    }
+    if (run("parent")) {
+        parent_redirect();
+    }
+    if (run("cloexec")) {
+        cloexec(argv[0]);
+    }
     printf("SUMMARY: %d tests, %d failures\n", tests, fails);
     return fails ? 1 : 0;
 }
