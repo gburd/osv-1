@@ -699,8 +699,18 @@ extern "C" bool fork_owner_close_inherited_fd(int fd, struct file *fp)
 // slot holds @shared.
 extern "C" struct file *fork_fd_lookup(int fd, struct file *shared)
 {
-    auto *p = in_fork_process() ? current_process() : nullptr;
-    auto *ov = p ? p->overlay.read() : nullptr;
+    // current_process(), with one call: the kernel address space names no
+    // process, so a thread there may belong to the one it exec'd in.
+    auto *t = sched::thread::current();
+    auto *as = t ? t->address_space() : nullptr;
+    void *p = as ? mmu::fork_process_slot(as).load(std::memory_order_acquire) : nullptr;
+    if (!p) {
+        p = t ? t->fork_process() : nullptr;
+        if (!p) {
+            return shared;
+        }
+    }
+    auto *ov = static_cast<process *>(p)->overlay.read();
     auto *e = ov ? ov->find(fd) : nullptr;
     return e ? e->fp : shared;
 }
