@@ -46,6 +46,9 @@ extern "C" int fork_fd_cloexec(int fd, int set);
 // How many fork processes have an overlay; while none has, fget() does not
 // look for one.
 std::atomic<unsigned> fork_fd_overlays{0};
+// Bit fd % 64 is set once any overlay has had an entry for fd (and is never
+// cleared): fget() of any other number does not look for one.
+std::atomic<u64> fork_fd_overlay_mask{0};
 #endif
 
 /*
@@ -406,7 +409,7 @@ int fget(int fd, struct file **out_fp)
     WITH_LOCK(rcu_read_lock) {
         fp = gfdt[fd].read();
 #if CONF_fork
-        if (fork_fd_overlays.load(std::memory_order_relaxed)) {
+        if (fork_fd_overlay_mask.load(std::memory_order_relaxed) & (u64(1) << (fd % 64))) {
             fp = fork_fd_lookup(fd, fp);
         }
 #endif

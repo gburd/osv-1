@@ -72,6 +72,7 @@ extern "C" void fork_release_process_itimers(void *key);
 // Defined in fs/vfs/kern_descrip.cc: how many processes have an fd overlay.
 // While none has, fget() does not look for one.
 extern std::atomic<unsigned> fork_fd_overlays;
+extern std::atomic<u64> fork_fd_overlay_mask;
 
 
 namespace osv {
@@ -312,6 +313,7 @@ static bool overlay_publish(process *p, fd_overlay *cur, int fd, struct file *fp
     fork_arena::kernel_heap_scope kh;
     auto *n = cur ? new fd_overlay(*cur) : new fd_overlay();
     bool had = n->set(fd, fp, cloexec, old);
+    fork_fd_overlay_mask.fetch_or(n->mask, std::memory_order_relaxed);
     p->overlay.assign(n);
     if (cur) {
         rcu_dispose(cur);
@@ -447,7 +449,9 @@ static void inherit_open_fds(osv::fork::process *child)
                 ++it;
             }
         }
-        child->overlay.assign(overlay_for_child(parent, held, not_ours));
+        auto *ov = overlay_for_child(parent, held, not_ours);
+        fork_fd_overlay_mask.fetch_or(ov->mask, std::memory_order_relaxed);
+        child->overlay.assign(ov);
         fork_fd_overlays.fetch_add(1, std::memory_order_relaxed);
         g_inherited_fds[child] = std::move(held);
     }
