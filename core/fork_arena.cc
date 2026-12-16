@@ -212,4 +212,12 @@ size_t usable_size(void *p)
 
 } // namespace fork_arena
 
+// C-linkage accessors for the per-thread force_kernel_heap depth, for kernel
+// modules loaded from /usr/lib/fs that cannot use the C++ kernel_heap_scope.
+// A module brackets the code that allocates filesystem state with them, so
+// that state lands on the identity heap (one copy in every address space)
+// even when the calling thread is an application thread.
+extern "C" void fork_kernel_heap_push(void) { ++fork_arena::force_kernel_heap; }
+extern "C" void fork_kernel_heap_pop(void)  { --fork_arena::force_kernel_heap; }
+
 #endif // CONF_fork
