@@ -405,6 +405,12 @@ phys pt_root_phys(address_space *as);
 // The kernel half of the page table is shared with the parent.
 address_space *clone_address_space(address_space *parent);
 
+// Register a writable segment of a kernel module loaded into the application
+// VA slots (a filesystem driver from /usr/lib/fs, or a library it needs) so
+// it is SHARED verbatim, never copy-on-write, across every fork child address
+// space.  Called by the ELF loader for each writable PT_LOAD segment.
+void add_fork_shared_module_range(uintptr_t start, uintptr_t end);
+
 // Tear down a child address_space (frees its private page tables + VMAs).
 // Never call on the kernel address space.
 void destroy_address_space(address_space *as);
