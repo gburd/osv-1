@@ -240,6 +240,29 @@ pt_element<4> *current_pt_root()
 struct cow_range { uintptr_t start, end; };
 static const std::vector<cow_range> *cow_share_ranges;
 
+// ---- fork: writable segments of in-app-slot kernel modules -----------------
+//
+// The filesystem drivers OSv loads from /usr/lib/fs (libsolaris.so, libext.so
+// and the libraries they need, such as liblwext4.so) are kernel code, but they
+// are loaded into the application VA slots, which fork clones per child.
+// Their writable .data/.bss hold global filesystem state (lwext4's block cache
+// and superblock, ZFS's ARC hash table, their locks) that kernel threads in
+// AS0 and fork children calling into the filesystem must see as one copy.  A
+// child writing a COW-private copy of a block-cache tree root, while the nodes
+// it links stay shared, corrupts the tree for every other address space.  So
+// these ranges are SHARED (mapped verbatim, never COW) across every fork
+// address space, like the kernel's own .data.  The ELF loader records each
+// writable segment of such a module here (see file::load_segment()).  Modules
+// stay loaded for the life of the system, so the list only grows.
+static std::vector<cow_range> fork_shared_module_ranges;
+static mutex fork_shared_module_lock;
+
+void add_fork_shared_module_range(uintptr_t start, uintptr_t end)
+{
+    SCOPE_LOCK(fork_shared_module_lock);
+    fork_shared_module_ranges.push_back({start, end});
+}
+
 static bool addr_is_shared(uintptr_t va)
 {
     if (!cow_share_ranges) return false;
@@ -385,6 +408,13 @@ address_space *clone_address_space(address_space *parent)
                 share_ranges.push_back({s, s + si.size});
             }
         });
+        // Share the kernel modules' writable segments verbatim (never COW).
+        {
+            SCOPE_LOCK(fork_shared_module_lock);
+            for (auto &r : fork_shared_module_ranges) {
+                share_ranges.push_back(r);
+            }
+        }
         cow_share_ranges = &share_ranges;
 
         for (unsigned slot = 0; slot < pte_per_page; slot++) {
