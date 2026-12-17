@@ -183,7 +183,8 @@ phys virt_to_phys(void *virt)
     // For VMA-mapped addresses (below phys_mem), walk the page table.
     // This handles e.g. malloc_large fallback allocations used as DMA
     // buffers when physical memory is fragmented.
-    if (reinterpret_cast<uintptr_t>(virt) < reinterpret_cast<uintptr_t>(phys_mem)) {
+    if (reinterpret_cast<uintptr_t>(virt) < reinterpret_cast<uintptr_t>(phys_mem) ||
+        in_kva_area(virt)) {
         return virt_to_phys_pt(virt);
     }
     return reinterpret_cast<uintptr_t>(virt) & (mem_area_size - 1);
@@ -1607,7 +1608,7 @@ bool is_linear_mapped(const void *addr, size_t size)
     if ((addr >= elf_start) && (addr + size <= elf_start + elf_size)) {
         return true;
     }
-    return addr >= phys_mem;
+    return addr >= phys_mem && !in_kva_area(addr);
 }
 
 // Checks if the entire given memory region is mmap()ed (in vma_list).
@@ -2438,5 +2439,5 @@ std::string procfs_maps()
 
 extern "C" bool is_linear_mapped(const void *addr)
 {
-    return addr >= mmu::phys_mem;
+    return addr >= mmu::phys_mem && !mmu::in_kva_area(addr);
 }

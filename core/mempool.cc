@@ -990,10 +990,43 @@ static void* mapped_malloc_large(size_t size, size_t offset)
     return obj + offset;
 }
 
+// Like mapped_malloc_large(), but maps the block into the kernel-only kva
+// area with vpopulate(), which takes page_table_high_mutex and never
+// vma_list_mutex.  malloc_large() falls back to this when memory is too
+// fragmented for a contiguous range, which can happen inside a page fault
+// that holds vma_list_mutex for read (a ZFS ARC buffer allocated while
+// reading a file page): map_anon() would then wait for the write lock
+// behind the faulting thread itself.
+//
+// shortcut: the kva area is a bump allocator and never reuses virtual
+// addresses (8 TiB of them), upgrade to a VA free list before relying on it
+// in a long-running guest.
+static std::atomic<char*> kva_free{mmu::kva_base};
+
+static void* kva_malloc_large(size_t size, size_t offset)
+{
+    char* v = kva_free.fetch_add(size, std::memory_order_relaxed);
+    assert(mmu::in_kva_area(v + size - 1));
+    // As in dbg::malloc(), let the page-table and data pages come from the
+    // emergency pool rather than wait for the reclaimer.
+    WITH_LOCK(reclaimer_lock) {
+        mmu::vpopulate(v, size);
+    }
+    size_t* ret_header = reinterpret_cast<size_t*>(v);
+    *ret_header = size;
+    return v + offset;
+}
+
 static void mapped_free_large(void *object)
 {
     object = align_down(object - 1, mmu::page_size);
     size_t* ret_header = static_cast<size_t*>(object);
+    if (mmu::in_kva_area(object)) {
+        size_t size = *ret_header;
+        mmu::vdepopulate(object, size);
+        mmu::vcleanup(object, size);
+        return;
+    }
     mmu::munmap(object, *ret_header);
 }
 
@@ -1050,7 +1083,7 @@ static void* malloc_large(size_t size, size_t alignment, bool block = true, bool
     // as map_anon() eventually would be pulling memory from free_page_ranges
     // to satisfy the request and even worse this method might get
     // called recursively.
-    void* obj = mapped_malloc_large(size, offset);
+    void* obj = kva_malloc_large(size, offset);
     trace_memory_malloc_large(obj, requested_size, size, alignment);
     return obj;
 }

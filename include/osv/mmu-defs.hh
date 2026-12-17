@@ -65,6 +65,16 @@ static char* const phys_mem = reinterpret_cast<char*>(main_mem_area_base);
 // area for debug allocations:
 constexpr uintptr_t debug_mem_area_base = get_mem_area_base(mem_area::debug);
 static char* const debug_base = reinterpret_cast<char*>(debug_mem_area_base);
+// Kernel-only virtual range, the upper half of the debug area, for large
+// malloc() blocks that need not be physically contiguous.  It is not in the
+// vma list, so mapping into it never takes vma_list_mutex.
+constexpr uintptr_t kva_area_base = debug_mem_area_base + mem_area_size / 2;
+static char* const kva_base = reinterpret_cast<char*>(kva_area_base);
+static inline bool in_kva_area(const void* addr)
+{
+    auto a = reinterpret_cast<uintptr_t>(addr);
+    return a >= kva_area_base && a < debug_mem_area_base + mem_area_size;
+}
 
 enum {
     perm_read = 1,
