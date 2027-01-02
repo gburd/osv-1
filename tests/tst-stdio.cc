@@ -1820,6 +1820,12 @@ TEST(STDIO_TEST, fmemopen_zero_length_buffer_overrun) {
   FILE* fp = fmemopen(buf, 0, "w");
   ASSERT_EQ('x', buf[0]);
   ASSERT_EQ(0, fclose(fp));
+#ifdef __OSV__
+  // glibc 2.40 writes a null byte here, although the buffer has no room.
+  fp = fmemopen(buf, 0, "w+");
+  ASSERT_EQ('x', buf[0]);
+  ASSERT_EQ(0, fclose(fp));
+#endif
 }
 
 TEST(STDIO_TEST, fmemopen_write_only_allocated) {
