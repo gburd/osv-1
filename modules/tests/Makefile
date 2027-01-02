@@ -146,6 +146,7 @@ zfs-openzfs-only-tests += tst-zfs-nested-umount.so
 zfs-openzfs-only-tests += tst-zfs-recordsize-mount.so
 zfs-openzfs-only-tests += tst-zfs-unlink-space.so
 zfs-openzfs-only-tests += tst-zfs-unlinked-readonly.so
+zfs-openzfs-only-tests += misc-zfs-cold-read.so
 zfs-openzfs-only-tests += tst-zfs-umount-busy.so
 # Run by scripts/tests/test_fork_arc_evict.py, under --zfs-arc-max.
 zfs-openzfs-only-tests += misc-fork-arc-evict.so
