@@ -42,6 +42,7 @@ mmu_map
 mmu_unmap
 nmount
 openzfs_cv_timedwait
+openzfs_cv_timedwait_hires
 osv_alloc_page
 osv_free_page
 osv_free_pages
@@ -71,12 +72,16 @@ sbuf_delete
 sbuf_finish
 sbuf_new
 sbuf_printf
+sched_current_cpu
 smp_processors
 start_pagecache_access_scanner
 sys_open
 sys_read
 sys_write
+taskqueue_cancel
 taskqueue_create
+taskqueue_drain
+taskqueue_drain_all
 taskqueue_enqueue
 taskqueue_free
 taskqueue_member
