@@ -17,10 +17,10 @@
 //
 //  * fork() runs the child as an OSv thread in its own address space: the
 //    parent's private writable mappings (globals, its own stack, mmap()ed
-//    memory) are copy-on-write in both, MAP_SHARED and SysV shm stay shared,
-//    and the child inherits the parent's fds. Both return from fork() with
-//    their own local variables and return address (the classic "fork
-//    returns twice").
+//    and malloc()ed memory) are copy-on-write in both, MAP_SHARED and SysV
+//    shm stay shared, and the child inherits the parent's fds. Both return
+//    from fork() with their own local variables and return address (the
+//    classic "fork returns twice").
 //  * fork()+execve() works: the child execve()s a new program (which OSv runs
 //    as a fresh application/ELF-namespace) and the parent waitpid()s for it.
 //  * waitpid()/wait4() reap the child's exit status; SIGCHLD is raised to the
@@ -28,10 +28,16 @@
 //
 // The kernel and its heap are shared by every address space, so a child is
 // isolated from its parent's application memory, not from the kernel.
-// malloc() memory comes from that heap, so it is shared too.
+// malloc() in an application thread uses a copy-on-write arena instead.
 
 namespace osv {
 namespace fork {
+
+// The fork process the current thread belongs to, with a reference held, or
+// nullptr for the top-level application and the kernel.  execve() in a fork
+// child passes it to sched::thread::set_fork_process(), so the exec'd program
+// keeps the child's view of the file descriptors.
+void *hold_current_process();
 
 // Register a fork() child of @parent_pid with child pid @child_pid.  Called in
 // the PARENT before the child thread is started, so the entry is present in the
@@ -40,9 +46,9 @@ namespace fork {
 // exit hook so the parent's waitpid() can reap it.
 void register_child(pid_t child_pid, pid_t parent_pid);
 
-// Record that child @child_pid exited with @status (encoded WIFEXITED-style),
-// wake any waiter, and raise SIGCHLD to the parent.  Called from the child's
-// exit path.
+// Make child @child_pid waitable, with the status its exit() recorded or else
+// @status (encoded WIFEXITED-style), wake any waiter, and raise SIGCHLD to the
+// parent.  Called once the child's resources have been released.
 void child_exited(pid_t child_pid, int status);
 
 // waitpid(2)/wait4(2) backend: block (unless WNOHANG) for a child of the
@@ -51,8 +57,9 @@ void child_exited(pid_t child_pid, int status);
 pid_t wait_child(pid_t pid, int *status, int options);
 
 // If the current thread is a fork() child (or an exec'd child app), record its
-// exit @status for the parent's waitpid(), notify the parent (SIGCHLD), and
-// return true so exit() ends only this thread instead of shutting down OSv.
+// exit @status for the parent's waitpid() and return true so exit() ends only
+// this thread instead of shutting down OSv.  The parent is notified (waitpid,
+// SIGCHLD) once the child is torn down.
 // Returns false for the top-level application (exit() shuts down as before).
 bool exit_current_child(int status);
 

@@ -6,11 +6,11 @@ it is where OSv's performance comes from.
 
 With `CONF_fork` enabled, OSv provides `fork()` as a new OSv thread (the
 "child") that runs in its **own address space**: the parent's private writable
-mappings (globals, its stack, `mmap()`ed memory) become copy-on-write in both,
-so writes stay private to whichever side made them, while `MAP_SHARED` and
-SysV shared memory stay shared. The kernel half of the page tables is shared
-by every address space, so OSv code and the kernel heap look the same from
-all of them, and so does the memory `malloc()` returns (see below). This
+mappings (globals, its stack, `mmap()`ed and `malloc()`ed memory) become
+copy-on-write in both, so writes stay private to whichever side made them,
+while `MAP_SHARED` and SysV shared memory stay shared. The kernel half of the
+page tables is shared by every address space, so OSv code and the kernel heap
+look the same from all of them. This
 document describes what works, what does not, and why.
 
 ## Off by default: the `fork` configure flag
@@ -36,8 +36,10 @@ fork() to those who require it.
   child can unwind as deep as it likes.
 
 - **Private memory.** The child's writes to its globals, its stack and memory
-  it inherited from `mmap()` are not seen by the parent, and the parent's later
-  writes are not seen by the child.
+  it inherited from `mmap()` or `malloc()` are not seen by the parent, and the
+  parent's later writes are not seen by the child. `malloc()` in an
+  application thread serves memory from a copy-on-write arena in the
+  application range rather than from the kernel heap.
   `MAP_SHARED` mappings and SysV shared memory are the same pages in both.
 
 - **`fork()` + `execve()`.** The child calls `execve()`, which launches the
@@ -45,6 +47,9 @@ fork() to those who require it.
   the child thread that program's driver; a successful `execve()` never returns,
   as on Linux. The thread returns to the main address space and the child's
   address space is freed. The parent is a separate thread and is unaffected.
+  The exec'd program keeps the child's view of the file descriptors: closing
+  one it inherited, or one it never had, leaves the parent's open, and the
+  descriptors it opens are closed when the parent reaps it.
 
 - **`waitpid()` / `wait4()` / `wait()`.** The parent reaps a child's exit status
   (Linux-encoded, use `WIFEXITED`/`WEXITSTATUS`). `WNOHANG` is supported.
@@ -56,7 +61,15 @@ fork() to those who require it.
 
 - **`_exit()` / `exit()` in a child** ends only that child "process" (thread /
   app) and records its status for the parent, rather than shutting down the
-  whole unikernel (which is what a top-level `exit()` still does).
+  whole unikernel (which is what a top-level `exit()` still does).  In a
+  program a child exec'd, `exit()` in the main thread records the status and
+  ends that thread as a return from `main()` does: the program ends, and the
+  parent's `waitpid()` returns, once its other threads have ended too (a
+  joinable thread nobody joins keeps it waiting, as after a return from
+  `main()`).  `exit()` in another thread of an exec'd program still shuts
+  down OSv.  As everywhere in OSv, `exit()` neither runs the handlers
+  `atexit()` registered nor flushes stdio streams: data a program leaves in a
+  `FILE` buffer is lost.
 
 ## What does NOT work (and why)
 
@@ -71,12 +84,6 @@ fork() to those who require it.
   fix for such binaries is to build them against OSv's own musl libc instead of
   glibc, so they take the clean per-thread-TLS path. (This was the wall stock
   glibc-built PostgreSQL hit; a musl build avoids it.)
-
-- **A private `malloc()` heap.** `malloc()` serves every block from OSv's
-  kernel heap, which every address space shares. A child that writes a block
-  it inherited changes the parent's copy too, and the parent's later writes
-  reach the child. A program that relies on fork() isolating its heap
-  (PostgreSQL's backends, for one) does not work.
 
 - **Other threads' stacks.** The stacks of the parent's other threads (and any
   `mmap(MAP_STACK)` region) are shared with the child, not copied: OSv runs
