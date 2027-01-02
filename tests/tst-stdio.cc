@@ -270,6 +270,25 @@ TEST(STDIO_TEST, getdelim) {
   fclose(fp);
 }
 
+TEST(STDIO_TEST, getdelim_high_byte) {
+  // A delimiter of 0x80 and up must match where char is signed, too.
+  // Without a buffer, getdelim() compares every byte that it reads.
+  FILE* fp = tmpfile();
+  ASSERT_TRUE(fp != nullptr);
+  ASSERT_NE(EOF, fputs("a\x80" "b\xff" "c", fp));
+  rewind(fp);
+  ASSERT_EQ(0, setvbuf(fp, nullptr, _IONBF, 0));
+
+  char* read = nullptr;
+  size_t allocated_length = 0;
+  ASSERT_EQ(2, getdelim(&read, &allocated_length, 0x80, fp));
+  ASSERT_EQ(2, getdelim(&read, &allocated_length, 0xff, fp));
+  ASSERT_EQ(1, getdelim(&read, &allocated_length, 0xff, fp));
+
+  free(read);
+  fclose(fp);
+}
+
 TEST(STDIO_TEST, getdelim_invalid) {
   FILE* fp = tmpfile();
   ASSERT_TRUE(fp != nullptr);

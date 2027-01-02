@@ -9,7 +9,10 @@
 
 #include <iostream>
 
+#include <stdint.h>
+#include <string.h>
 #include <sys/types.h>
+#include <glob.h>
 #include <regex.h>
 #include <regex>
 
@@ -43,5 +46,27 @@ int main(int argc, char** argv)
     // an std::regex is constructed. We don't test anything beyond that yet.
     std::regex re(".*uid=([0-9]+).*");
 
+    // The size of glob()'s result must not wrap around.  With GLOB_APPEND, a
+    // glob() that lets it wrap around succeeds.  Without, it would go on to
+    // write gl_offs null pointers.
+    glob_t g;
+    memset(&g, 0, sizeof(g));
+    g.gl_offs = SIZE_MAX / sizeof(char *) + 1;
+    report(glob("/no-such-file", GLOB_DOOFFS | GLOB_APPEND | GLOB_NOCHECK, nullptr, &g)
+        == GLOB_NOSPACE, "glob with a huge gl_offs");
+
+    // For n alternatives under k nested "*", musl counts n*n*k transitions,
+    // here 2^32.  If that count wraps around, regcomp() writes past a small
+    // allocation.  It may refuse the pattern.  glibc compiles it, in about
+    // half a minute.
+    std::string nested = "[" + std::string(1024, 'a') + "]" + std::string(4096, '*');
+    regex_t big;
+    int ret = regcomp(&big, nested.c_str(), REG_EXTENDED | REG_NOSUB);
+    report(ret == 0 || ret == REG_ESPACE, "regcomp with 2^32 transitions");
+    if (ret == 0) {
+        regfree(&big);
+    }
+
     std::cout << "SUMMARY: " << tests << " tests, " << fails << " failures\n";
+    return fails != 0;
 }
