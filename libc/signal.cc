@@ -67,6 +67,8 @@ static inline void set_sigwaiting(unsigned sigidx, bool on)
 }
 
 struct sigaction signal_actions[nsignals];
+// For sigaction() and kill(), so that kill() gets one whole action.
+static mutex signal_actions_mutex;
 
 #if CONF_fork
 // Signal dispositions are per-PROCESS in POSIX, but OSv keeps a single global
@@ -380,11 +382,19 @@ int sigaction(int signum, const struct sigaction* act, struct sigaction* oldact)
     }
     unsigned sigidx = signum - 1;
     struct sigaction *table = current_signal_actions();
-    if (oldact) {
-        *oldact = table[sigidx];
-    }
+    // Reading @act and writing @oldact can fault, so do it without the mutex.
+    struct sigaction change, old;
     if (act) {
-        table[sigidx] = *act;
+        change = *act;
+    }
+    WITH_LOCK(signal_actions_mutex) {
+        old = table[sigidx];
+        if (act) {
+            table[sigidx] = change;
+        }
+    }
+    if (oldact) {
+        *oldact = old;
     }
     return 0;
 }
@@ -792,7 +802,11 @@ int kill(pid_t pid, int sig)
 #else
     struct sigaction *actions = signal_actions;
 #endif
-    if (is_sig_dfl(actions[sigidx])) {
+    struct sigaction sa;
+    WITH_LOCK(signal_actions_mutex) {
+        sa = actions[sigidx];
+    }
+    if (is_sig_dfl(sa)) {
         // Per POSIX, the default disposition of SIGCHLD, SIGURG and SIGWINCH is
         // to IGNORE (not to terminate the process).  OSv treats an unhandled
         // SIG_DFL signal as fatal and powers the VM off, which is wrong for
@@ -814,7 +828,7 @@ int kill(pid_t pid, int sig)
         debugf("Uncaught signal %d (\"%s\"). Powering off.\n",
                 sig, strsignal(sig));
         osv::poweroff();
-    } else if(!is_sig_ign(actions[sigidx])) {
+    } else if(!is_sig_ign(sa)) {
         if ((pid == OSV_PID) || (pid == 0) || (pid == -1) || (pid == -OSV_PID)) {
             // This semantically means signalling everybody. So we will signal
             // every thread that is waiting for this.
@@ -844,7 +858,6 @@ int kill(pid_t pid, int sig)
         // The newly created thread is tagged as an application one
         // to make sure that user provided signal handler code has access to all
         // the features like syscall stack which matters for Golang apps
-        const auto sa = actions[sigidx];
 #if CONF_fork
         // Self-signal SIGURG/SIGUSR1 to our own live backend: run the handler
         // INLINE in the caller instead of spawning a thread + retargeting its
@@ -856,6 +869,7 @@ int kill(pid_t pid, int sig)
         // to run synchronously in the calling thread.
         if (self_inline) {
             if (sa.sa_flags & SA_RESETHAND) {
+                SCOPE_LOCK(signal_actions_mutex);
                 actions[sigidx].sa_flags = 0;
                 actions[sigidx].sa_handler = SIG_DFL;
             }
@@ -877,6 +891,7 @@ int kill(pid_t pid, int sig)
 #endif
         auto run_handler = [=] {
             if (sa.sa_flags & SA_RESETHAND) {
+                SCOPE_LOCK(signal_actions_mutex);
                 actions[sigidx].sa_flags = 0;
                 actions[sigidx].sa_handler = SIG_DFL;
             }

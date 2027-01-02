@@ -308,6 +308,7 @@ internal-api-tests += tst-namespace-reuse.so
 tests += misc-idle-spin.so
 tests += misc-fd-lookup.so
 internal-api-tests += misc-idle-spin.so
+tests += misc-abort-message.so
 tests += tst-uid.so
 tests += tst-clearenv.so
 tests += tst-ipv6-nd6-race.so
