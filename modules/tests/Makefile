@@ -224,6 +224,7 @@ tests := tst-iovcnt-guard.so tst-pthread.so misc-ramdisk.so tst-vblk.so tst-blk-
 	tst-fork-shared-race.so \
 	tst-fork-timer-park-stress.so \
 	tst-fork-urandom.so \
+	tst-fork-concfork-objlist.so \
 	tst-fork-itimer.so \
 	tst-reaper-unblocked.so \
 	tst-fork-wait-teardown.so \
@@ -305,6 +306,8 @@ tests += tst-uid.so
 tests += tst-clearenv.so
 tests += tst-ipv6-nd6-race.so
 internal-api-tests += tst-reaper-unblocked.so
+tests += tst-sched-overshoot.so
+internal-api-tests += tst-sched-overshoot.so
 
 ifeq ($(arch),aarch64)
 tests += tst-aarch64-dc-cvau.so
@@ -421,10 +424,12 @@ tests += tst-fork-cow.so
 tests += tst-fork-deep.so
 tests += tst-fork-fs-io.so
 tests += tst-fork-file-mmap.so
+tests += tst-fork-cow-file-race.so
 tests += tst-fork-pagecache-ptes.so
 internal-api-tests += tst-fork-pagecache-ptes.so
 tests += tst-fork-xcpu-free.so
 internal-api-tests += tst-fork-xcpu-free.so
+tests += tst-fork-msleep-wake.so
 tests += tst-fork-nvme-cid.so
 internal-api-tests += tst-fork-nvme-cid.so
 tests += tst-fork-large-alloc-frag.so
@@ -434,6 +439,7 @@ internal-api-tests += tst-fork-stack-frag.so
 tests += tst-fork-kheap-headerless.so
 internal-api-tests += tst-fork-kheap-headerless.so
 tests += tst-fork-vma-split.so
+tests += tst-fork-cow-mt.so
 tests += tst-fork-hugepage-exit.so
 tests += tst-fork-pipe-blocks.so
 tests += tst-fork-window-tlb.so
