@@ -517,6 +517,19 @@ taskqueue_start_threads(struct taskqueue **tqp, int count, int pri,
 	return (0);
 }
 
+/* The argument of the taskqueue_thread_loop() that this thread runs. */
+static __thread struct taskqueue **curthread_tqp;
+
+/*
+ * Return the pointer that the current thread's queue was given to
+ * taskqueue_start_threads() as, or NULL if this isn't a taskqueue thread.
+ */
+OSV_LIBSOLARIS_API struct taskqueue **
+taskqueue_of_curthread(void)
+{
+	return (curthread_tqp);
+}
+
 void
 taskqueue_thread_loop(void *arg)
 {
@@ -525,6 +538,7 @@ taskqueue_thread_loop(void *arg)
 	thread_mark_emergency();
 
 	tqp = arg;
+	curthread_tqp = tqp;
 	tq = *tqp;
 	TQ_LOCK(tq);
 	while ((tq->tq_flags & TQ_FLAGS_ACTIVE) != 0) {
