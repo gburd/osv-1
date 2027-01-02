@@ -11,6 +11,9 @@
 #include <sys/types.h>
 #include <osv/app.hh>
 
+namespace mmu { struct address_space; }
+namespace sched { class thread; }
+
 // fork() emulation on OSv.
 //
 // See documentation/fork.md for what works and what does not.
@@ -38,6 +41,14 @@ namespace fork {
 // child passes it to sched::thread::set_fork_process(), so the exec'd program
 // keeps the child's view of the file descriptors.
 void *hold_current_process();
+// Give the program process @proc (hold_current_process()) is about to exec its
+// signal dispositions: the caller's, reset as POSIX execve() resets them.
+// Called by execve() before it starts the program.
+void exec_signal_actions(void *proc);
+// The program the calling thread exec'd has ended: from now on kill() runs no
+// handler of it, and on return none runs, so that the program can be
+// unloaded.  NB: a signal handler that calls it waits for itself.
+void exec_program_ended();
 
 // Register a fork() child of @parent_pid with child pid @child_pid.  Called in
 // the PARENT before the child thread is started, so the entry is present in the
@@ -45,6 +56,28 @@ void *hold_current_process();
 // ordering is what makes the wait*() lookup race-free.  Sets up the child's
 // exit hook so the parent's waitpid() can reap it.
 void register_child(pid_t child_pid, pid_t parent_pid);
+
+// Map/unmap a fork child's pid <-> its address space.  Lets getpid() report a
+// per-child pid and lets kill(pid, SIGURG) route the latch-wakeup handler into
+// the target child's address space.
+// @t is the child's thread, which a signal from another process interrupts
+// (see hold_pid_thread()).  unregister_pid() waits until no kill() holds it.
+void register_pid(pid_t pid, mmu::address_space *as, sched::thread *t);
+void unregister_pid(pid_t pid, mmu::address_space *as);
+
+// The pid of the process the current thread belongs to (a fork child's distinct
+// pid, or OSV_PID for the top-level app / kernel).  getpid() routes here.
+pid_t pid_for_current();
+
+// The address space of fork child @pid with a use held (release it with
+// mmu::as_release), or nullptr if @pid is not a fork child or its address
+// space is retired.  *@registered is true if @pid is a fork child at all.
+mmu::address_space *hold_as_for_pid(pid_t pid, bool *registered);
+
+// The thread of fork child @pid, kept alive until release_pid_thread(@pid),
+// or nullptr if @pid is not a registered fork child.
+sched::thread *hold_pid_thread(pid_t pid);
+void release_pid_thread(pid_t pid);
 
 // Make child @child_pid waitable, with the status its exit() recorded or else
 // @status (encoded WIFEXITED-style), wake any waiter, and raise SIGCHLD to the

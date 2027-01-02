@@ -29,6 +29,9 @@ int execve(const char *path, char *const argv[], char *const envp[])
 #include <osv/mmu.hh>
 #include <osv/sched.hh>
 
+// Provided by libc/signal.cc: drop a process's interval timers.  The exec'd
+// program runs in AS0, so the old address space's timers cannot follow it.
+
 // execve() on OSv.
 //
 // OSv is a single-address-space unikernel: there is no separate process image
@@ -70,7 +73,12 @@ static void execve_run_and_exit(const std::string *path,
         }
         // A successful execve() does not return to the caller: run the
         // program to completion on this thread and exit with its return code.
+        // join() drops the application's reference to the program's object;
+        // ours keeps it loaded until no signal handler of it runs.
+        auto lib = child->lib();
         rc = child->join();
+        osv::fork::exec_program_ended();
+        lib.reset();
         // _exit() does not unwind, so drop the application here: that unloads
         // the program and frees its ELF namespace for the next exec.
     }
@@ -161,6 +169,7 @@ int execve(const char *path, char *const argv[], char *const envp[])
         // program stays in the child's fork process, which its address space
         // named until now.
         void *proc = osv::fork::hold_current_process();
+        osv::fork::exec_signal_actions(proc);
         mmu::as_hold(old_as);
         self->set_address_space(mmu::kernel_address_space());
         self->set_fork_process(proc);
@@ -172,7 +181,9 @@ int execve(const char *path, char *const argv[], char *const envp[])
                     // Now on the kernel stack (valid in every AS) with this
                     // thread reassigned to AS0; reload CR3 to AS0, then drop
                     // the use: we have left the child's same-VA app stack, so
-                    // the child AS may be retired here.  Never returns.
+                    // the child AS may be retired here, or by the last signal
+                    // handler still running in it.  Its pid and fds stay
+                    // until the reap.  Never returns.
                     mmu::switch_to_runtime_page_tables();
                     mmu::as_release(s_old_as);
                     execve_run_and_exit(&s_path, &s_args, &s_env, s_have_env);
@@ -181,7 +192,16 @@ int execve(const char *path, char *const argv[], char *const envp[])
         __builtin_unreachable();
     }
 
-    // Not a fork child (or already in AS0): run the target directly.
+    // Not a fork child (or already in AS0): run the target directly.  A program
+    // a fork child exec'd stays that child's process, with its dispositions
+    // reset.  NB: a target that exists but does not load returns with them
+    // reset.
+    if (self->fork_process()) {
+        if (::access(path, F_OK) != 0) {
+            return libc_error(ENOENT);
+        }
+        osv::fork::exec_signal_actions(self->fork_process());
+    }
     osv::shared_app_t child;
     try {
         // new_program=true => fresh ELF namespace, so the exec'd program gets
@@ -196,7 +216,10 @@ int execve(const char *path, char *const argv[], char *const envp[])
         // rather than reporting every launch failure inaccurately.
         return libc_error(ENOENT);
     }
+    auto lib = child->lib();
     int rc = child->join();
+    osv::fork::exec_program_ended();
+    lib.reset();
     child.reset();   // see execve_run_and_exit()
     _exit(rc);
     // not reached

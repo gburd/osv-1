@@ -100,8 +100,9 @@ class thread_handle;
 // Allocate raw storage for a thread object.  Forces the identity-mapped kernel
 // heap (never the fork arena) so the object's VA is coherent across every
 // address space -- the scheduler dereferences thread objects cross-AS.  Freed
-// with the ordinary free() (address-range dispatch handles the kernel heap).
+// with free_thread_storage(): under fork it may come from the stack window.
 void *alloc_thread_storage(size_t align, size_t size);
+void free_thread_storage(void *p);
 struct cpu;
 class timer;
 class timer_list;
@@ -258,6 +259,17 @@ public:
         virtual void timer_fired() = 0;
         void suspend_timers();
         void resume_timers();
+#if CONF_fork
+        // Fork timer-park (see thread::_parked_deadline / cpu::park_timers).
+        // These manipulate the per-CPU timer list directly and are INDEPENDENT
+        // of the migration suspend/resume above (they use a separate flag), so
+        // parking never collides with a concurrent migration of the same
+        // thread.  MUST be called with this client's address space loaded (its
+        // _active_timers nodes live on its private stack).
+        osv::clock::uptime::time_point earliest_active_deadline() const;
+        bool has_active_timers() const { return !_active_timers.empty(); }
+        bool timers_suspended() const { return _timers_need_reload; }
+#endif
     private:
         bool _timers_need_reload = false;
         client_list_t _active_timers;
@@ -559,8 +571,10 @@ public:
     // delete are the same, so delete is fine.
     static void dispose(thread* p) {
         p->~thread();
-        free(p);
+        free_thread_storage(p);
     }
+    // So that delete, and std::unique_ptr<thread>, free it the same way.
+    static void operator delete(void* p) { free_thread_storage(p); }
     using thread_unique_ptr = std::unique_ptr<thread, decltype(&thread::dispose)>;
     template <typename... Args>
     static thread_unique_ptr make_unique(Args&&... args) {
@@ -664,6 +678,18 @@ public:
      * allows the thread to be later migrated to any CPU.
      */
     void unpin();
+    /**
+     * Keep the thread on the calling thread's CPU: the load balancer does not
+     * move a held thread, and pin() waits until it is released.  A signal
+     * handler running there at real-time priority then interrupts the thread,
+     * which does not run until the handler first blocks or ends.  Returns
+     * false, and holds nothing, if the thread is on another CPU.  Each
+     * hold_here() that returned true is undone by one release_hold().
+     * NB: the holder must not pin() the held thread, which would wait for
+     * the holder's own release.
+     */
+    bool hold_here();
+    void release_hold() { _interrupt_holds.fetch_sub(1, std::memory_order_release); }
 
 #ifdef __OSV_CORE__
     static inline thread* current() { return s_current; };
@@ -909,6 +935,8 @@ private:
     std::unique_ptr<detached_state> _detached_state;
     attr _attr;
     int _migration_lock_counter;
+    // Signal handlers interrupting this thread (see hold_here()).
+    std::atomic<unsigned> _interrupt_holds{0};
     // _migration_lock_counter being set may be temporary, but if _pinned
     // is true, it was permanently incremented by 1 by sched::thread::pin().
     // In the future, we should replace this boolean _pinned by a bitmask
@@ -933,6 +961,30 @@ private:
     // The fork process a thread of an exec'd program belongs to (see
     // fork_process()), with a reference held; nullptr for every other thread.
     void *_fork_process = nullptr;
+    // Fork timer-park support.  A thread's sched::timer objects live on its
+    // (per-address-space private) user stack, but the per-CPU timer_set list
+    // they link into is shared identity memory walked from IRQ context in
+    // WHATEVER address space the CPU currently holds.  After fork, a timer node
+    // at a child stack VA is garbage when walked from another AS (parent/idle)
+    // -> a COW/wild page fault in non-preemptable IRQ context.  So on an
+    // AS-crossing context switch we SUSPEND the outgoing thread's timers off the
+    // per-CPU list (done in the outgoing AS, where its stack timers are valid)
+    // and RESUME the incoming thread's (in the incoming AS).  A suspended
+    // (blocked) thread's earliest deadline is parked in identity memory here so
+    // a per-CPU identity kernel timer can still wake it on time.
+    osv::clock::uptime::time_point _parked_deadline;
+    bi::list_member_hook<> _parked_link;
+    bool _timers_parked = false;
+    // The cpu whose parked_threads list currently holds _parked_link (nullptr
+    // when not linked).  The per-CPU parked list is NOT migration-coherent by
+    // itself: a parked (blocked/preempted) thread can be migrated to another
+    // cpu (load_balance, thread::pin) while still linked on its SOURCE cpu's
+    // list.  Recording the owning cpu lets every erase (unpark/complete) target
+    // the RIGHT list, and every migration point (all of which run ON the source
+    // cpu) unlink it there before the thread can run/park elsewhere -- so
+    // park_timers never push_back()s a still-linked node (the intrusive-list
+    // safe-link double-insert assert) and no erase touches a foreign cpu's list.
+    cpu *_parked_cpu = nullptr;
 #endif
 public:
     void destroy();
@@ -1153,6 +1205,35 @@ struct cpu : private timer_base::client {
     // try_pull_from_busiest()); cleared by donate_to_puller() on this CPU.
     // One slot, so at most one request is outstanding per CPU.
     std::atomic<cpu*> pull_donate_to = { nullptr };
+#endif
+#if CONF_fork
+    // Fork timer-park (see thread::_parked_deadline).  A per-CPU identity kernel
+    // timer that fires at the earliest parked (suspended, blocked) thread's
+    // deadline and wakes every due parked thread, so a blocked fork-child thread
+    // whose real timer we removed from the per-CPU list still wakes on time.
+    // The parked list + the wakeup timer all live in identity (cpu/thread
+    // objects), never COW arena, so this handler never faults from IRQ context.
+    struct park_client : timer_base::client {
+        cpu *_cpu;
+        explicit park_client(cpu *c) : _cpu(c) {}
+        void timer_fired() override;
+    } park_timer_client{this};
+    timer_base park_wakeup_timer{park_timer_client};
+    bi::list<thread, bi::member_hook<thread, bi::list_member_hook<>, &thread::_parked_link>> parked_threads;
+    // Park an outgoing thread's timers (called with its AS still loaded).
+    void park_timers(thread& t);
+    // Unpark an incoming thread's timers (called with its AS loaded).
+    void unpark_timers(thread& t);
+    // Drop a thread from ITS parked list (t._parked_cpu->parked_threads) without
+    // resuming its timers -- for the migration paths, which run on the source
+    // cpu (== t._parked_cpu) and re-wake the thread themselves.  Keeps
+    // _timers_parked set so the AS-local resume still happens on switch-in.
+    // No-op if the thread is not currently linked on any parked list.
+    static void unlink_parked(thread& t);
+    // Re-arm park_wakeup_timer to the earliest parked deadline.
+    void rearm_park_timer();
+    // park_wakeup_timer callback: wake all due parked threads.
+    void park_timer_fired();
 #endif
     static cpu* current();
     void init_on_cpu();

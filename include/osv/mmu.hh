@@ -24,6 +24,7 @@
 #include <osv/kernel_config_memory_debug.h>
 #include <osv/kernel_config_memory_jvm_balloon.h>
 #include <osv/kernel_config_fork.h>
+#include <osv/stack_window.hh>
 
 struct exception_frame;
 #if CONF_memory_jvm_balloon
@@ -134,6 +135,13 @@ public:
     anon_vma(addr_range range, unsigned perm, unsigned flags);
     virtual void split(uintptr_t edge) override;
     virtual error sync(uintptr_t start, uintptr_t end) override;
+#if CONF_fork
+    ~anon_vma();
+    // Re-key the shared-anon page provider to this vma's current start VA
+    // (needed after allocate() relocates a searched mapping).  No-op unless
+    // this is an anonymous MAP_SHARED vma.
+    void update_shared_base();
+#endif
 };
 
 class file_vma : public vma {
@@ -322,7 +330,9 @@ void virt_to_phys(void* vaddr, size_t len, OutputFunc out)
     // physically non-contiguous; walk page-by-page to produce correct
     // scatter-gather segments.
     bool page_walk = (CONF_memory_debug && vaddr >= debug_base) ||
-                     (static_cast<char*>(vaddr) < phys_mem) || in_large_malloc_area(vaddr);
+                     (static_cast<char*>(vaddr) < phys_mem) ||
+                     in_large_malloc_area(vaddr) ||
+                     (CONF_fork && stack_window::contains(vaddr));
     if (page_walk) {
         while (len) {
             auto next = std::min(align_down(vaddr + page_size, page_size), vaddr + len);

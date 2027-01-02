@@ -50,6 +50,14 @@ fork() to those who require it.
   The exec'd program keeps the child's view of the file descriptors: closing
   one it inherited, or one it never had, leaves the parent's open, and the
   descriptors it opens are closed when the parent reaps it.
+  It also keeps the child's pid, has interval timers of its own, and gets its
+  own signal dispositions, reset as POSIX `execve()` resets them: a caught
+  signal goes back to `SIG_DFL`, an ignored one stays ignored.  `kill()` of
+  the child runs the program's handler.
+  A signal handler of an exec'd program runs on a thread of its own, beside the
+  program's threads rather than interrupting one, and must not itself call
+  `execve()`.  The program has not ended until each such handler has
+  returned.
 
 - **`waitpid()` / `wait4()` / `wait()`.** The parent reaps a child's exit status
   (Linux-encoded, use `WIFEXITED`/`WEXITSTATUS`). `WNOHANG` is supported.
@@ -111,12 +119,13 @@ fork() to those who require it.
   run: when they exit, their objects unload and the handlers are dropped with
   them, so none are registered when PostgreSQL, started after them, forks.
 
-- **One pid for every process.** `getpid()` returns the same pid in every
-  process, so `wait()` and `waitpid(-1)` in a child can reap any fork child in
-  the system, its own siblings included, and a child that has no children of
-  its own waits for itself instead of failing with `ECHILD`.
-  `kill(child_pid, sig)` fails with `ESRCH`, so a parent cannot signal or
-  terminate a child.
+- **Signals and child pids.** Each child has its own pid: `getpid()` returns
+  it, `wait()` and `waitpid(-1)` reap only the caller's own children, and
+  `kill(child_pid, sig)` runs the handler the child installed, in the child's
+  address space. But a signal whose action is the default and would end a
+  Linux process (`SIGTERM`, `SIGKILL` and the like) powers off OSv, not only
+  the child, so a parent cannot terminate a child with `kill()`.  A default
+  action that would end a program a child exec'd has no effect at all.
 
 - **`clone()` with namespace-unshare flags** (`CLONE_NEWNS`, `CLONE_NEWPID`,
   etc.) returns `ENOSYS` - there are no namespaces to unshare.
