@@ -27,10 +27,44 @@ static void report(bool ok, const char* msg)
 
 int global = 0;
 
+static void handler_chld(int)
+{
+}
+
 void handler1(int sig)
 {
     printf("handler1 called, sig=%d, global=%d\n", sig, global);
     global = 1;
+}
+
+static volatile bool stop_changing;
+
+static void *change_handler(void *)
+{
+    while (!stop_changing) {
+        signal(SIGCHLD, handler_chld);
+        signal(SIGCHLD, SIG_DFL);
+    }
+    return nullptr;
+}
+
+// Test kill() while another thread installs and removes the handler.  The
+// signal is ignored without one, so either is fine, but nothing else.
+static void test_changing_handler()
+{
+    pthread_t t;
+    int r = pthread_create(&t, nullptr, change_handler, nullptr);
+    report(r == 0, "create a thread that changes the SIGCHLD handler");
+    struct timeval start, now;
+    gettimeofday(&start, nullptr);
+    now = start;
+    while (r == 0 && (now.tv_sec - start.tv_sec) * 1000000L + now.tv_usec - start.tv_usec < 3000000) {
+        r = kill(getpid(), SIGCHLD);
+        gettimeofday(&now, nullptr);
+    }
+    stop_changing = true;
+    pthread_join(t, nullptr);
+    report(r == 0, "kill() while another thread changes the handler");
 }
 
 // Test kill() on the current process, sending
@@ -298,6 +332,8 @@ int main(int ac, char** av)
     r = kill(getpid(), SIGUSR2);
     report(r == 0, "kill SIGUSR2 succeeds");
     report(wait_for_handler(), "an alarm armed from a signal handler is delivered");
+
+    test_changing_handler();
 
     printf("SUMMARY: %d tests, %d failures\n", tests, fails);
 
