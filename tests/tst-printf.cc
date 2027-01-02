@@ -13,6 +13,8 @@
 #include <string>
 #include <iostream>
 
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdarg.h>
@@ -52,6 +54,15 @@ std::string print(const char* fmt, ...){
 }
 
 
+// Leave INT_MIN all over the stack that the next function call will use.
+static __attribute__((noinline)) void fill_stack()
+{
+    volatile int stack[2048];
+    for (auto& i : stack) {
+        i = INT_MIN;
+    }
+}
+
 int main(int ac, char** av)
 {
     // Test that when snprintf is given a >32-bit length, including -1,
@@ -76,6 +87,26 @@ int main(int ac, char** av)
     report(print("%llf", d) == "123.456000", "llf");
     report(print("%Ld", i) == "123456", "Ld");
     report(print("%lld", i) == "123456", "lld");
+
+    // %m takes no argument, but its precision can be a numbered one.
+    const char *m_precision = "%.*1$m";
+    fill_stack();
+    errno = EINVAL;
+    report(snprintf(dest, sizeof(dest), m_precision, 7) == 7 &&
+        !strcmp(dest, "Invalid"), "numbered precision of %m");
+
+    // INT_MIN asks for 2^31 columns, one more than printf() can count.
+    const char *width = "%*d";
+    errno = 0;
+    report(snprintf(dest, sizeof(dest), width, INT_MIN, 1) == -1 &&
+        errno == EOVERFLOW, "width of INT_MIN");
+
+    // printf() reads the format twice, first to learn the types of the
+    // numbered arguments.  It must not use their values then.
+    const char *numbered_width = "%1$*2$d";
+    fill_stack();
+    report(snprintf(dest, sizeof(dest), numbered_width, 42, 5) == 5 &&
+        !strcmp(dest, "   42"), "numbered width");
 
     std::cout << "SUMMARY: " << tests << " tests, " << fails << " failures\n";
     return (fails != 0);
