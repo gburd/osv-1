@@ -20,7 +20,7 @@
  * TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  *
- * Modified for OSv from musl src/stdio/vfwprintf.c at musl commit 7813e911,
+ * Modified for OSv from musl src/stdio/vfwprintf.c at musl commit 35ae119d,
  * built with conf_locale=1: the ' and I flags are passed to OSv's vfprintf,
  * which formats the numbers with the LC_NUMERIC items, writing any
  * multibyte character as one wide character and counting widths in
@@ -176,7 +176,7 @@ static int getint(wchar_t **s) {
 static const char sizeprefix['y'-'a'] = {
 ['a'-'a']='L', ['e'-'a']='L', ['f'-'a']='L', ['g'-'a']='L',
 ['d'-'a']='j', ['i'-'a']='j', ['o'-'a']='j', ['u'-'a']='j', ['x'-'a']='j',
-['p'-'a']='j'
+['p'-'a']=0
 };
 
 static int wprintf_core(FILE *f, const wchar_t *fmt, va_list *ap, union arg *nl_arg, int *nl_type)
@@ -237,8 +237,8 @@ static int wprintf_core(FILE *f, const wchar_t *fmt, va_list *ap, union arg *nl_
 		if (*s=='*') {
 			if (iswdigit(s[1]) && s[2]=='$') {
 				l10n=1;
-				nl_type[s[1]-'0'] = INT;
-				w = nl_arg[s[1]-'0'].i;
+				if (!f) nl_type[s[1]-'0'] = INT, w = 0;
+				else w = nl_arg[s[1]-'0'].i;
 				s+=3;
 			} else if (!l10n) {
 				w = f ? va_arg(*ap, int) : 0;
@@ -251,8 +251,8 @@ static int wprintf_core(FILE *f, const wchar_t *fmt, va_list *ap, union arg *nl_
 		/* Read precision */
 		if (*s=='.' && s[1]=='*') {
 			if (isdigit(s[2]) && s[3]=='$') {
-				nl_type[s[2]-'0'] = INT;
-				p = nl_arg[s[2]-'0'].i;
+				if (!f) nl_type[s[2]-'0'] = INT, p = 0;
+				else p = nl_arg[s[2]-'0'].i;
 				s+=4;
 			} else if (!l10n) {
 				p = f ? va_arg(*ap, int) : 0;
@@ -281,8 +281,10 @@ static int wprintf_core(FILE *f, const wchar_t *fmt, va_list *ap, union arg *nl_
 		if (st==NOARG) {
 			if (argpos>=0) goto inval;
 		} else {
-			if (argpos>=0) nl_type[argpos]=st, arg=nl_arg[argpos];
-			else if (f) pop_arg(&arg, st, ap);
+			if (argpos>=0) {
+				if (!f) nl_type[argpos]=st;
+				else arg=nl_arg[argpos];
+			} else if (f) pop_arg(&arg, st, ap);
 			else return 0;
 		}
 
@@ -348,7 +350,7 @@ static int wprintf_core(FILE *f, const wchar_t *fmt, va_list *ap, union arg *nl_
 		}
 
 		if (xp && p<0) goto overflow;
-		snprintf(charfmt, sizeof charfmt, "%%%s%s%s%s%s%s%s*.*%c%c",
+		snprintf(charfmt, sizeof charfmt, "%%%s%s%s%s%s%s%s*.*%s%c",
 			"#"+!(fl & ALT_FORM),
 			"+"+!(fl & MARK_POS),
 			"-"+!(fl & LEFT_ADJ),
@@ -356,7 +358,7 @@ static int wprintf_core(FILE *f, const wchar_t *fmt, va_list *ap, union arg *nl_
 			"0"+!(fl & ZERO_PAD),
 			"'"+!(fl & GROUPED),
 			"I"+!ifl,
-			sizeprefix[(t|32)-'a'], t);
+			(char[2]){sizeprefix[(t|32)-'a']}, t);
 
 		/* Delegate to vfprintf on the same FILE. Safe only because OSv's
 		 * __lockfile is recursive-owner-aware (returns 0 if already held);
@@ -367,8 +369,11 @@ static int wprintf_core(FILE *f, const wchar_t *fmt, va_list *ap, union arg *nl_
 		case 'a': case 'e': case 'f': case 'g':
 			l = fprintf(f, charfmt, w, p, arg.f);
 			break;
-		case 'd': case 'i': case 'o': case 'u': case 'x': case 'p':
+		case 'd': case 'i': case 'o': case 'u': case 'x':
 			l = fprintf(f, charfmt, w, p, arg.i);
+			break;
+		case 'p':
+			l = fprintf(f, charfmt, w, p, (void *)(uintptr_t)arg.i);
 			break;
 		}
 		f->flags &= ~OSV_F_WCHARS;

@@ -270,6 +270,25 @@ TEST(STDIO_TEST, getdelim) {
   fclose(fp);
 }
 
+TEST(STDIO_TEST, getdelim_high_byte) {
+  // A delimiter of 0x80 and up must match where char is signed, too.
+  // Without a buffer, getdelim() compares every byte that it reads.
+  FILE* fp = tmpfile();
+  ASSERT_TRUE(fp != nullptr);
+  ASSERT_NE(EOF, fputs("a\x80" "b\xff" "c", fp));
+  rewind(fp);
+  ASSERT_EQ(0, setvbuf(fp, nullptr, _IONBF, 0));
+
+  char* read = nullptr;
+  size_t allocated_length = 0;
+  ASSERT_EQ(2, getdelim(&read, &allocated_length, 0x80, fp));
+  ASSERT_EQ(2, getdelim(&read, &allocated_length, 0xff, fp));
+  ASSERT_EQ(1, getdelim(&read, &allocated_length, 0xff, fp));
+
+  free(read);
+  fclose(fp);
+}
+
 TEST(STDIO_TEST, getdelim_invalid) {
   FILE* fp = tmpfile();
   ASSERT_TRUE(fp != nullptr);
@@ -729,6 +748,31 @@ TEST(STDIO_TEST, swprintf_1$ju_UINTMAX_MAX) {
   swprintf(buf, nchars, L"%1$ju", UINTMAX_MAX);
   BOOST_REQUIRE(std::wstring(L"18446744073709551615") == buf);
 }*/
+
+TEST(STDIO_TEST, swprintf_p) {
+  constexpr size_t nchars = 32;
+  wchar_t buf[nchars];
+
+  EXPECT_EQ(8, swprintf(buf, nchars, L"<%p>", reinterpret_cast<void*>(0x1234)));
+  BOOST_REQUIRE(std::wstring(L"<0x1234>") == buf);
+}
+
+// Leave INT_MIN all over the stack that the next function call will use.
+static __attribute__((noinline)) void fill_stack() {
+  volatile int stack[2048];
+  for (auto& i : stack) i = INT_MIN;
+}
+
+TEST(STDIO_TEST, swprintf_numbered_width) {
+  constexpr size_t nchars = 32;
+  wchar_t buf[nchars];
+
+  // swprintf() reads the format twice, first to learn the types of the
+  // numbered arguments.  It must not use their values then.
+  fill_stack();
+  EXPECT_EQ(5, swprintf(buf, nchars, L"%1$*2$d", 42, 5));
+  BOOST_REQUIRE(std::wstring(L"   42") == buf);
+}
 
 TEST(STDIO_TEST, swprintf_ls) {
   constexpr size_t nchars = 32;
@@ -1801,6 +1845,12 @@ TEST(STDIO_TEST, fmemopen_zero_length_buffer_overrun) {
   FILE* fp = fmemopen(buf, 0, "w");
   ASSERT_EQ('x', buf[0]);
   ASSERT_EQ(0, fclose(fp));
+#ifdef __OSV__
+  // glibc 2.40 writes a null byte here, although the buffer has no room.
+  fp = fmemopen(buf, 0, "w+");
+  ASSERT_EQ('x', buf[0]);
+  ASSERT_EQ(0, fclose(fp));
+#endif
 }
 
 TEST(STDIO_TEST, fmemopen_write_only_allocated) {

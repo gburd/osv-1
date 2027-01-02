@@ -13,6 +13,12 @@ char* concat_str(char* first_block, char* second_block) {
 	return tmp;
 }
 
+// On failure, crypt() returns NULL or a string that is no hash, "*0".
+static int crypt_fails(const char* setting) {
+	const char* p = crypt("Ab(d3", setting);
+	return !p || strcmp(p, "*0") == 0;
+}
+
 int main(void) {
 	// http://man7.org/linux/man-pages/man3/crypt.3.html
 	char password[] = "Ab(d3";
@@ -33,6 +39,11 @@ int main(void) {
 
 	// $6$Ab(d3$TB6UIPV7sprvpcQh2esPr2/ye4FTp9lLft8yAj.2x/HcTXPwzGDxdK/tIF10DdVdV9Z2hhc3MaosUBS3fdueZ1
 	if (strcmp(result4, crypt(password, concat_str((char*) "$6$", password))) != 0) return -4;
+
+	// Characters that are not allowed in a DES salt, and a bcrypt setting
+	// without a cost and a salt.
+	if (!crypt_fails("!!")) return -7;
+	if (!crypt_fails("$2a$")) return -8;
 
 	// encrypt
 	// http://man7.org/linux/man-pages/man3/encrypt.3.html
