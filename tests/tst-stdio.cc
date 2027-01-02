@@ -749,6 +749,31 @@ TEST(STDIO_TEST, swprintf_1$ju_UINTMAX_MAX) {
   BOOST_REQUIRE(std::wstring(L"18446744073709551615") == buf);
 }*/
 
+TEST(STDIO_TEST, swprintf_p) {
+  constexpr size_t nchars = 32;
+  wchar_t buf[nchars];
+
+  EXPECT_EQ(8, swprintf(buf, nchars, L"<%p>", reinterpret_cast<void*>(0x1234)));
+  BOOST_REQUIRE(std::wstring(L"<0x1234>") == buf);
+}
+
+// Leave INT_MIN all over the stack that the next function call will use.
+static __attribute__((noinline)) void fill_stack() {
+  volatile int stack[2048];
+  for (auto& i : stack) i = INT_MIN;
+}
+
+TEST(STDIO_TEST, swprintf_numbered_width) {
+  constexpr size_t nchars = 32;
+  wchar_t buf[nchars];
+
+  // swprintf() reads the format twice, first to learn the types of the
+  // numbered arguments.  It must not use their values then.
+  fill_stack();
+  EXPECT_EQ(5, swprintf(buf, nchars, L"%1$*2$d", 42, 5));
+  BOOST_REQUIRE(std::wstring(L"   42") == buf);
+}
+
 TEST(STDIO_TEST, swprintf_ls) {
   constexpr size_t nchars = 32;
   wchar_t buf[nchars];
